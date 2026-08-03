@@ -1,0 +1,4 @@
+output_clips/
+*.mp3
+.DS_Store
+.claude/

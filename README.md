@@ -59,7 +59,21 @@ chmod +x video_splitting_using_manual_timestamps.sh
 
 #### Timestamp file format
 
-One timestamp per line (`m:ss` or `h:mm:ss`), listing the **start time** of each song/segment in order from the beginning of the video. The script pairs these points up sequentially: the first clip starts at `0:00`, and the last clip runs to the end of the video.
+One timestamp per line (`m:ss` or `h:mm:ss`), listing the **start time** of each song/segment in order from the beginning of the video. The script pairs these points up sequentially: if the first timestamp isn't `0:00`, an untitled intro clip is added to cover `0:00` up to it, and the last clip runs to the end of the video.
+
+**Optional song titles**: put a title after the timestamp on the same line, and the script will name the output file after it (e.g. `01 - One (One Wonderful World).mp3`) instead of a generic numbered name:
+
+```
+// https://www.youtube.com/watch?v=xC2kCGTdNNI
+0:00 One (One Wonderful World)
+3:44 Two (Everything's Better with Two)
+7:15 Three
+...
+```
+
+> 📁 `EVERY Numberblocks Song EVER.txt` in this repo is a real example with titles — feel free to use it as a format reference.
+
+If a line has no title (just a bare timestamp), the output file falls back to a plain zero-padded number, e.g. `01.mp3`. Titles are sanitized for filesystem-safety: `/` becomes `-`, and characters like `\ : * ? " < > |` are stripped out.
 
 **New feature**: you can add a `//` comment line (commonly as the first line) with the video URL, so it's easy to tell at a glance which video a timestamp file corresponds to. The script automatically detects and skips any line starting with `//`, so it won't be mistaken for a timestamp:
 
@@ -98,7 +112,9 @@ output_clips/<video_title>/002_xxx.mp3
 ...
 ```
 
-Filenames are zero-padded (`001`, `002`, ...) so playback order is preserved when loading them onto a Yoto or similar device.
+`playlist_strict_chapters.sh` always uses zero-padded numeric names (`001`, `002`, ...).
+
+`video_splitting_using_manual_timestamps.sh` names files `01 - Song Title.mp3` when the timestamp file includes titles (see above), or falls back to plain `01.mp3` numbering when it doesn't. Numbers are zero-padded to 2 digits (3 digits once there are more than 99 clips) so playback order is preserved when loading them onto a Yoto or similar device.
 
 ## FAQ
 

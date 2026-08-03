@@ -45,9 +45,13 @@ if [ ! -f "$TEMP_AUDIO" ]; then
     yt-dlp --force-ipv4 -x --audio-format mp3 -o "$TEMP_AUDIO" "$URL"
 fi
 
-# 2. Read Timestamps (MacOS Compatible Way)
+# 2. Read Timestamps + optional titles (MacOS Compatible Way)
+# Each line can be either:
+#   2:04                                   (timestamp only)
+#   3:44 Two (Everything's Better with Two) (timestamp + track title)
 echo "📖 Reading timestamps from $TIME_FILE..."
 USER_TIMESTAMPS=()
+USER_TITLES=()
 
 # We use a while loop instead of 'mapfile' to support Bash 3.2 (Mac default)
 while IFS= read -r line || [ -n "$line" ]; do
@@ -61,40 +65,96 @@ while IFS= read -r line || [ -n "$line" ]; do
     fi
 
     # 3. Remove any accidentally pasted source tags like ""
-    # This keeps only digits and colons (e.g. "2:04")
     clean_line=$(echo "$clean_line" | sed 's/.*] //')
 
-    # 4. Add to array if not empty
-    # Use grep to verify it looks like a timestamp (has a digit)
-    if [[ -n "$clean_line" ]] && echo "$clean_line" | grep -q "[0-9]"; then
-        USER_TIMESTAMPS+=("$clean_line")
+    # 4. Trim leading/trailing whitespace
+    clean_line=$(echo "$clean_line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+
+    # 5. A valid line starts with a timestamp like 3:44 or 1:04:50
+    if [[ "$clean_line" =~ ^([0-9]+(:[0-9]{2}){1,2})[[:space:]]*(.*)$ ]]; then
+        ts="${BASH_REMATCH[1]}"
+        title="${BASH_REMATCH[3]}"
+        USER_TIMESTAMPS+=("$ts")
+        USER_TITLES+=("$title")
     fi
 done < "$TIME_FILE"
 
 # Debug: Print what we found to ensure it's working
 echo "   Found ${#USER_TIMESTAMPS[@]} timestamps."
 
-# 3. Create Cut List
-ALL_POINTS=("0" "${USER_TIMESTAMPS[@]}" "end")
-LEN=${#ALL_POINTS[@]}
+# Sanitize a track title into something safe to use in a filename
+sanitize_filename() {
+    local s="$1"
+    s="${s//\//-}"                                 # slashes aren't allowed in filenames
+    s=$(echo "$s" | tr -d '\\:*?"<>|')              # strip other filesystem-unsafe chars
+    s=$(echo "$s" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    echo "$s"
+}
+
+# Convert a H:MM:SS / M:SS timestamp into total seconds
+to_seconds() {
+    local t="$1" total=0 part
+    IFS=':' read -ra parts <<< "$t"
+    for part in "${parts[@]}"; do
+        total=$((total * 60 + 10#$part))
+    done
+    echo "$total"
+}
+
+# 3. Build the final list of (start, end, title) segments.
+#    If the first timestamp isn't 0:00, insert a leading untitled
+#    intro segment (e.g. skips a countdown before the first song).
+SEG_STARTS=()
+SEG_ENDS=()
+SEG_TITLES=()
+N=${#USER_TIMESTAMPS[@]}
+
+if [ "$N" -gt 0 ] && [ "$(to_seconds "${USER_TIMESTAMPS[0]}")" -gt 0 ]; then
+    SEG_STARTS+=("0")
+    SEG_ENDS+=("${USER_TIMESTAMPS[0]}")
+    SEG_TITLES+=("")
+fi
+
+for (( i=0; i<N; i++ )); do
+    SEG_STARTS+=("${USER_TIMESTAMPS[$i]}")
+    SEG_TITLES+=("${USER_TITLES[$i]}")
+    if (( i + 1 < N )); then
+        SEG_ENDS+=("${USER_TIMESTAMPS[$i+1]}")
+    else
+        SEG_ENDS+=("end")
+    fi
+done
+
+TOTAL=${#SEG_STARTS[@]}
+if [ "$TOTAL" -gt 99 ]; then
+    PAD=3
+else
+    PAD=2
+fi
 
 # 4. Process Cuts
 OUT_DIR="output_clips/${SAFE_TITLE}"
 mkdir -p "$OUT_DIR"
 echo "✂️  Splitting into: $OUT_DIR"
 
-for (( i=0; i<$LEN-1; i++ )); do
-    START="${ALL_POINTS[$i]}"
-    END="${ALL_POINTS[$i+1]}"
-    
-    FNAME="$(printf "%03d" $((i+1)))_Part.mp3"
-    
+for (( i=0; i<TOTAL; i++ )); do
+    START="${SEG_STARTS[$i]}"
+    END="${SEG_ENDS[$i]}"
+    TITLE="${SEG_TITLES[$i]}"
+    NUM=$(printf "%0${PAD}d" $((i+1)))
+
+    if [ -n "$TITLE" ]; then
+        FNAME="${NUM} - $(sanitize_filename "$TITLE").mp3"
+    else
+        FNAME="${NUM}.mp3"
+    fi
+
     # Start -> End logic
     if [ "$END" == "end" ]; then
-        echo "   Clip $((i+1)): $START -> END"
+        echo "   Clip $((i+1)): $START -> END -> $FNAME"
         ffmpeg -hide_banner -loglevel error -i "$TEMP_AUDIO" -ss "$START" -c copy "$OUT_DIR/$FNAME"
     else
-        echo "   Clip $((i+1)): $START -> $END"
+        echo "   Clip $((i+1)): $START -> $END -> $FNAME"
         ffmpeg -hide_banner -loglevel error -i "$TEMP_AUDIO" -ss "$START" -to "$END" -c copy "$OUT_DIR/$FNAME"
     fi
 done
